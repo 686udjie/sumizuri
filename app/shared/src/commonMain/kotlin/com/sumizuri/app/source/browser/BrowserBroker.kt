@@ -4,6 +4,7 @@ import com.sumizuri.app.core.log.AppLog
 import com.sumizuri.app.core.log.briefTrace
 import com.sumizuri.app.core.log.withoutQuery
 import com.sumizuri.app.data.net.hostOf
+import com.sumizuri.app.data.text.nowMillis
 import com.sumizuri.app.source.browser.page.PageFetcher
 import com.sumizuri.app.source.browser.page.PageLoadException
 import com.sumizuri.app.source.browser.page.PageLoader
@@ -36,6 +37,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -76,6 +78,11 @@ class BrowserBroker(
 
     // The sites whose page could not even be found lately, with when and why.
     private val unreachable = HashMap<String, Pair<TimeSource.Monotonic.ValueTimeMark, String>>()
+
+    // When a person last passed a check in the window. What a source gave up on before that is worth another try.
+    @Volatile
+    var passedAt = 0L
+        private set
 
     // How many site pages are kept open now.
     suspend fun openPages(): Int = stateLock.withLock { sessions.size }
@@ -145,6 +152,7 @@ class BrowserBroker(
     suspend fun resetSessions() {
         val sites = stateLock.withLock { sessions.keys + lanes.keys }
         sites.forEach { site -> inLane(site) { closeSession(site) } }
+        passedAt = nowMillis()
     }
 
     suspend fun close() {

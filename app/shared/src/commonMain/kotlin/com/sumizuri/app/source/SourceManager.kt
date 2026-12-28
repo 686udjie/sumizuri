@@ -1,14 +1,14 @@
 package com.sumizuri.app.source
 
+import com.notakari.hashiri.runtime.SourceRuntime
 import com.sumizuri.app.core.log.AppLog
 import com.sumizuri.app.data.local.LocalSources
 import com.sumizuri.app.source.browser.BrowserBroker
 import com.sumizuri.app.source.browser.ChallengeSolver
 import com.sumizuri.app.source.browser.page.RenderPageFactory
-import com.sumizuri.app.source.engine.EngineScripts
 import com.sumizuri.app.source.engine.ExtensionSource
 import com.sumizuri.app.source.engine.open
-import com.sumizuri.app.source.host.StandardHost
+import com.sumizuri.app.source.host.SourceHost
 import com.sumizuri.app.source.host.net.HttpHost
 import com.sumizuri.app.source.host.net.ImageHost
 import com.sumizuri.app.source.host.store.CookieStore
@@ -79,8 +79,6 @@ class SourceManager(
 
     private fun engine(): HttpClientEngine = sharedEngine.value
 
-    private var scripts: EngineScripts? = null
-
     // The repo reads go through their own client, which never needs the hidden browser.
     val repos = RepoClient(HttpHost(engine = engine()))
 
@@ -91,11 +89,10 @@ class SourceManager(
     suspend fun mayReachHome(sourceId: String): Boolean = HomeNetwork.allowed(sourceId, values)
 
     // Gets the engine ready before the first source is opened, so that one does not wait for it. No site is asked for anything.
-    suspend fun prepare() = lock.withLock {
-        if (scripts != null) return@withLock
+    suspend fun prepare() {
         val began = TimeSource.Monotonic.markNow()
         try {
-            scripts = EngineScripts.load()
+            SourceRuntime.prepare()
             AppLog.info("sources", "the engine was ready in ${began.elapsedNow().inWholeMilliseconds} ms")
         } catch (error: CancellationException) {
             throw error
@@ -119,32 +116,9 @@ class SourceManager(
         runningIds = running.keys.toList()
         val began = TimeSource.Monotonic.markNow()
         try {
-            val engine = scripts ?: EngineScripts.load().also { scripts = it }
-            val browserFirst = StoredBrowserFirstFlag(installed.id, values)
-            val http = HttpHost(
-                engine = engine(),
-                browser = broker,
-                browserFirst = browserFirst,
-                label = installed.id,
-                cookieStore = cookies,
-                cookieScope = installed.id,
-                allowedHosts = installed.allowedHosts(),
-                kind = installed.kind,
-                sourceId = installed.id,
-                homeNetwork = { HomeNetwork.allowed(installed.id, values) },
-            )
-            val storage = StorageHost(installed.id, values, installed.secureSettingKeys())
-            storage.sealOld()
-            val host =
-                StandardHost(
-                    http = http,
-                    storage = storage,
-                    browser = broker,
-                    label = installed.id,
-                    solver = solver,
-                    browserFirst = browserFirst,
-                )
-            val source = inTime { ExtensionSource.open(runnable(installed), engine, host).also { it.fillHeaders() } }
+            val host = hostOf(installed, installed.id)
+            host.storage.sealOld()
+            val source = inTime { ExtensionSource.open(runnable(installed), host).also { it.fillHeaders() } }
             running[installed.id] = Running(installed, source)
             runningIds = running.keys.toList()
             AppLog.info(
@@ -176,23 +150,7 @@ class SourceManager(
 
     // Starts a draft of a source for the editor to try, apart from the sources the app uses, so a test never replaces one of them. The script knows it is tested and tells what it finds, which the log keeps under the label. It shares the cookies and the saved values of the source it is a draft of. The caller closes it.
     suspend fun openTest(draft: InstalledSource, label: String): SourceResult<Source> = try {
-        val engine = lock.withLock { scripts ?: EngineScripts.load().also { scripts = it } }
-        val browserFirst = StoredBrowserFirstFlag(draft.id, values)
-        val http = HttpHost(
-            engine = engine(),
-            browser = broker,
-            browserFirst = browserFirst,
-            label = label,
-            cookieStore = cookies,
-            cookieScope = draft.id,
-            allowedHosts = draft.allowedHosts(),
-            kind = draft.kind,
-            sourceId = draft.id,
-            homeNetwork = { HomeNetwork.allowed(draft.id, values) },
-        )
-        val storage = StorageHost(draft.id, values, draft.secureSettingKeys())
-        val host = StandardHost(http, storage, broker, label, solver, browserFirst)
-        val source = ExtensionSource.open(runnable(draft), engine, host, callTimeoutMs = TestTimeoutMs)
+        val source = ExtensionSource.open(runnable(draft), hostOf(draft, label), callTimeoutMs = TestTimeoutMs)
         SourceResult.Ok(source)
     } catch (error: CancellationException) {
         throw error
@@ -200,6 +158,24 @@ class SourceManager(
         AppLog.warn(label, "the draft could not be started, ${error.message}")
         SourceResult.Err(SourceError.Script(error.message ?: "The source could not be started"))
     }
+
+    // What the engine gets for one source, with its own cookies, saved values and hosts.
+    private fun hostOf(installed: InstalledSource, label: String) = SourceHost(
+        http = HttpHost(
+            engine = engine(),
+            cookieStore = cookies,
+            cookieScope = installed.id,
+            allowedHosts = installed.allowedHosts(),
+            kind = installed.kind,
+            sourceId = installed.id,
+            homeNetwork = { HomeNetwork.allowed(installed.id, values) },
+        ),
+        storage = StorageHost(installed.id, values, installed.secureSettingKeys()),
+        broker = broker,
+        label = label,
+        solver = solver,
+        browserFirst = StoredBrowserFirstFlag(installed.id, values),
+    )
 
     // A source written for the old engine no longer runs. It has to be installed again from a repo of the current format.
     private fun runnable(installed: InstalledSource): InstalledSource {
