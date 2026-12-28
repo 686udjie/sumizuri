@@ -1,12 +1,14 @@
 package com.sumizuri.app.source.engine
 
+import com.notakari.hashiri.runtime.CallResult
+import com.notakari.hashiri.source.InkstoneSource
 import com.sumizuri.app.core.log.AppLog
 import com.sumizuri.app.core.perf.Perf
 import com.sumizuri.app.data.local.bookPages
 import com.sumizuri.app.source.Source
 import com.sumizuri.app.source.SourceError
 import com.sumizuri.app.source.SourceResult
-import com.sumizuri.app.source.host.StandardHost
+import com.sumizuri.app.source.host.SourceHost
 import com.sumizuri.app.source.host.store.FilledHeaders
 import com.sumizuri.app.source.host.store.HomeNetwork
 import com.sumizuri.app.source.host.store.HomeNetworkKey
@@ -48,11 +50,13 @@ private const val EmbedsAtOnce = 4
 
 // A source backed by an extension in the source format: a Source class whose methods are called as the format calls them, with its answers read in the shapes the format defines.
 class ExtensionSource internal constructor(
-    private val runtime: ExtensionRuntime,
-    private val host: StandardHost,
+    private val engine: InkstoneSource,
+    private val host: SourceHost,
     override val info: SourceInfo,
     // The settings the extension declares in its repo entry, without the section headings.
     private val schema: List<JsonObject>,
+    // The feeds as the extension lists them.
+    given: JsonArray,
     private val callTimeoutMs: Long,
     // The id of the installed source and the picture headers it fills from its settings.
     private val scope: String,
@@ -60,10 +64,10 @@ class ExtensionSource internal constructor(
     // The catalog a source that serves both comics and novels is asked for, or null for any other source.
     private val medium: String? = null,
 ) : Source {
-    private val methods = runtime.shape.methods
+    private val methods = engine.runtime.methods.toSet()
 
     // The feeds the extension lists, or one unnamed feed when it lists none, as the format gives.
-    private val feeds: List<Feed> = runtime.shape.feeds
+    private val feeds: List<Feed> = given
         .mapNotNull { item ->
             val feed = item as? JsonObject ?: return@mapNotNull null
             Feed(
@@ -136,7 +140,7 @@ class ExtensionSource internal constructor(
                         FilterGroup("tags.${section.id}", section.title, FilterType.MultiSelect, section.options)
                     }
                 }
-                if (runtime.shape.readsExcluded &&
+                if (engine.abilities.leavesOut &&
                     all.isNotEmpty()
                 ) {
                     groups += FilterGroup("exclude", "Leave out", FilterType.MultiSelect, all)
@@ -199,16 +203,11 @@ class ExtensionSource internal constructor(
         val videos = (result as? SourceResult.Ok)?.value ?: return result
         val (pages, streams) = videos.partition { it.type == "embed" }
         if (pages.isEmpty() || streams.isNotEmpty()) return if (pages.isEmpty()) result else SourceResult.Ok(streams)
-        val browser =
-            host.browser
-                ?: return SourceResult.Err(
-                    SourceError.Script("This episode needs the hidden browser, which is not available on this device."),
-                )
         val resolved = coroutineScope {
             pages
                 .take(
                     EmbedsAtOnce,
-                ).map { page -> async { EmbedResolver.resolve(browser, page) } }
+                ).map { page -> async { EmbedResolver.resolve(host.broker, page) } }
                 .awaitAll()
                 .filterNotNull()
         }
@@ -253,7 +252,7 @@ class ExtensionSource internal constructor(
     }
 
     override fun close() {
-        runtime.close()
+        engine.close()
         host.close()
     }
 
@@ -337,48 +336,44 @@ class ExtensionSource internal constructor(
         resolved.toList()
     }
 
-    // The settings for a call: the defaults of the schema, then what the reader saved, each as text, as App.getSourceSetting gives them.
-    private suspend fun settings(): Map<String, String> {
-        val values = mutableMapOf<String, String>()
-        for (field in schema) {
-            val key = ResultParser.text(field, "key") ?: continue
-            field["default"]?.let { values[key] = settingText(it) }
-        }
-        host.storage.preferenceMap().forEach { (key, value) -> values[key] = settingText(value) }
-        values.remove(HomeNetworkKey)
-        return values
-    }
+    private suspend fun settings(): Map<String, String> = settingTexts(schema, host.storage)
 
     // Each call is timed for the performance page, the ones that fail too, apart from a method the source simply lacks.
     private suspend fun <T> call(method: String, vararg args: JsonElement, read: (JsonElement) -> T): SourceResult<T> {
         val started = TimeSource.Monotonic.markNow()
         fun record(ok: Boolean) = Perf.recordCall(info.name, started.elapsedNow().inWholeMilliseconds, ok)
-        return try {
-            val reply =
-                withCallLimit(callTimeoutMs, { host.askingPerson }) { runtime.call(method, args.toList(), settings()) }
-            val value = read(reply)
-            record(ok = true)
-            AppLog.debug(info.name, "$method ok in ${started.elapsedNow().inWholeMilliseconds} ms")
-            SourceResult.Ok(value)
-        } catch (error: CallTimedOut) {
-            record(ok = false)
-            AppLog.warn(info.name, "$method timed out after ${waited()}")
-            SourceResult.Err(SourceError.Network("The source did not answer within ${waited()}."))
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: ParseException) {
-            record(ok = false)
-            AppLog.warn(info.name, "$method gave a reply that could not be read: ${error.message}")
-            SourceResult.Err(SourceError.Parse(error.message ?: "Unreadable reply"))
-        } catch (error: Exception) {
-            val failure = classifyFailure(method, error.message ?: error.toString())
-            if (failure is SourceError.NotImplemented) {
-                AppLog.debug(info.name, "$method is not offered")
-            } else {
+        host.settings = settings()
+        return when (val answer = engine.call(method, args.toList())) {
+            is CallResult.Value -> try {
+                val value = read(answer.value)
+                record(ok = true)
+                AppLog.debug(info.name, "$method ok in ${started.elapsedNow().inWholeMilliseconds} ms")
+                SourceResult.Ok(value)
+            } catch (error: ParseException) {
                 record(ok = false)
-                AppLog.warn(info.name, "$method failed, ${failure::class.simpleName}: ${failure.message.take(300)}")
+                AppLog.warn(info.name, "$method gave a reply that could not be read: ${error.message}")
+                SourceResult.Err(SourceError.Parse(error.message ?: "Unreadable reply"))
+            } catch (error: Exception) {
+                record(ok = false)
+                AppLog.error(info.name, "$method gave a reply that broke the reading of it", error)
+                SourceResult.Err(SourceError.Script(error.message ?: error.toString()))
             }
-            SourceResult.Err(failure)
+
+            is CallResult.Missing -> {
+                AppLog.debug(info.name, "$method is not offered")
+                SourceResult.Err(SourceError.NotImplemented(method))
+            }
+
+            is CallResult.Failure -> {
+                record(ok = false)
+                val failure = if (answer.timedOut) {
+                    SourceError.Network("The source did not answer within ${waited()}.")
+                } else {
+                    failureOf(method, engine.explain(answer))
+                }
+                AppLog.warn(info.name, "$method failed, ${failure::class.simpleName}: ${failure.message.take(300)}")
+                SourceResult.Err(failure)
+            }
         }
     }
 

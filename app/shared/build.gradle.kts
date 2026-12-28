@@ -120,7 +120,8 @@ kotlin {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.compose.resources)
-            implementation(libs.quickjs)
+            // Runs the sources. It is the engine Tsukuri tests them with.
+            implementation("com.notakari:hashiri")
             implementation(libs.ksoup)
             implementation(libs.ktor.client.core)
             // The formats and keys of sync, shared with the sync server.
