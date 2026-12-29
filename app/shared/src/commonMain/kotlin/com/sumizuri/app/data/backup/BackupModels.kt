@@ -46,6 +46,8 @@ data class ImportedTitle(
     // What backups of this app add: the source it is from, whether it is in the library, and its details.
     val sourceId: String? = null,
     val inLibrary: Boolean = true,
+    // The number the app of the backup knows the source by, which an extension in a JAR keeps here.
+    val originId: String? = null,
     val addedAt: Long? = null,
     val status: Status? = null,
     val summary: String = "",

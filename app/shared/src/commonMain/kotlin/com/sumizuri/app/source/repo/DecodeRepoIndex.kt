@@ -113,7 +113,7 @@ private fun kindOf(medium: String?): Kind = when (medium?.trim()?.lowercase()) {
 }
 
 // 2.3.1 becomes 2003001, and a version that is not made of numbers becomes 1.
-private fun versionNumber(text: String?): Int {
+internal fun versionNumber(text: String?): Int {
     val parts = text.orEmpty().split('.').map { it.trim().toIntOrNull()?.coerceIn(0, 999) ?: 0 }
     return (
         parts.getOrElse(0) {

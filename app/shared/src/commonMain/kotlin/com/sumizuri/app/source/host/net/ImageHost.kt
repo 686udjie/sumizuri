@@ -13,7 +13,9 @@ import com.sumizuri.app.source.host.FreshRules
 import com.sumizuri.app.source.host.store.CookieStore
 import com.sumizuri.app.source.host.store.StoredBrowserFirstFlag
 import com.sumizuri.app.source.host.store.ValueStore
+import com.sumizuri.app.source.jar.LazyPage
 import io.ktor.client.engine.HttpClientEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -24,6 +26,8 @@ class ImageHost(
     private val cookies: CookieStore,
     // The network engine shared with the sources, so the pictures of each site do not start a pool of their own.
     private val engine: () -> HttpClientEngine? = { null },
+    // Fetches a page that has no address on the web, as only its source can.
+    private val pages: suspend (LazyPage) -> ByteArray = { throw ImageException("no source gives this page") },
 ) {
     private val lock = Mutex()
     private val sites = HashMap<Pair<String, Boolean>, SourceHttp>()
@@ -50,6 +54,7 @@ class ImageHost(
 
     // The headers are those the source asks pictures to be loaded with, such as the site it calls the referrer. A source that may reach the home network has its pictures there loaded too, as those of a media server at home are.
     suspend fun load(url: String, headers: Map<String, String> = emptyMap(), atHome: Boolean = false): ByteArray {
+        LazyPage.of(url)?.let { return ofSource(it) }
         val origin = originOf(url)
         val site = lock.withLock { sites.getOrPut(origin to atHome) { siteFor(origin, atHome) } }
         val answer = try {
@@ -59,6 +64,14 @@ class ImageHost(
         }
         if (answer.status !in 200..299) throw ImageException("answer ${answer.status} for ${url.withoutQuery()}")
         return answer.body
+    }
+
+    private suspend fun ofSource(page: LazyPage): ByteArray = try {
+        pages(page)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        throw ImageException(error.message ?: "no answer for page ${page.index + 1}")
     }
 
     private fun scopeOf(origin: String) = "$TAG:$origin"

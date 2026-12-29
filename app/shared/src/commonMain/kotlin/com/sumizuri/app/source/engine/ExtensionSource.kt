@@ -12,6 +12,9 @@ import com.sumizuri.app.source.host.SourceHost
 import com.sumizuri.app.source.host.store.FilledHeaders
 import com.sumizuri.app.source.host.store.HomeNetwork
 import com.sumizuri.app.source.host.store.HomeNetworkKey
+import com.sumizuri.app.source.jar.JarPages
+import com.sumizuri.app.source.jar.LazyPage
+import com.sumizuri.app.source.map
 import com.sumizuri.app.source.model.AgeLimit
 import com.sumizuri.app.source.model.ChapterDates
 import com.sumizuri.app.source.model.CommentPage
@@ -63,7 +66,11 @@ class ExtensionSource internal constructor(
     private val settingHeaders: Map<String, String>,
     // The catalog a source that serves both comics and novels is asked for, or null for any other source.
     private val medium: String? = null,
+    // The app gives the pages of an extension in a JAR addresses of its own.
+    jar: Boolean = false,
 ) : Source {
+    private val jarPages = if (jar) JarPages(scope, host, ::raw) else null
+
     private val methods = engine.runtime.methods.toSet()
 
     // The feeds the extension lists, or one unnamed feed when it lists none, as the format gives.
@@ -170,6 +177,7 @@ class ExtensionSource internal constructor(
     // The pages of a chapter. A source that hands its pages out one at a time gives stand ins, and each real page comes from getPageData, a few at once.
     override suspend fun pages(chapter: SourceChapter, books: Boolean): SourceResult<List<SourcePage>> {
         val (titleId, chapterId) = splitChapterUrl(chapter.url)
+        jarPages?.let { return it.list(titleId, chapterId) }
         val details = call("getChapterDetails", JsonPrimitive(titleId), JsonPrimitive(chapterId)) {
             it as? JsonObject
                 ?: throw ParseException("The chapter details are not an object")
@@ -188,6 +196,10 @@ class ExtensionSource internal constructor(
         val resolved = if (!lazy) null else resolvePages(titleId, chapterId, given.size)
         return SourceResult.Ok(ResultParser.pages(reply, resolved))
     }
+
+    // One page of a chapter that only this source can fetch.
+    suspend fun picture(page: LazyPage): ByteArray =
+        checkNotNull(jarPages) { "${info.name} gives its pages by their address" }.picture(page)
 
     // The videos of an episode, which only an anime source with the getVideos addition of Sumizuri has.
     override suspend fun videos(chapter: SourceChapter): SourceResult<List<SourceVideo>> {
@@ -336,6 +348,8 @@ class ExtensionSource internal constructor(
         resolved.toList()
     }
 
+    private suspend fun raw(method: String, args: List<JsonElement>) = call(method, *args.toTypedArray()) { it }
+
     private suspend fun settings(): Map<String, String> = settingTexts(schema, host.storage)
 
     // Each call is timed for the performance page, the ones that fail too, apart from a method the source simply lacks.
@@ -381,10 +395,4 @@ class ExtensionSource internal constructor(
 
     // Holds open, which sits in its own file.
     companion object
-}
-
-// The same result with its value changed, an error kept as it is.
-private inline fun <T, R> SourceResult<T>.map(change: (T) -> R): SourceResult<R> = when (this) {
-    is SourceResult.Ok -> SourceResult.Ok(change(value))
-    is SourceResult.Err -> this
 }
