@@ -244,6 +244,9 @@ class BrowserBroker(
         }
     }
 
+    // A page a source loads, asks and closes by itself. It is not one of the kept ones, so no other site waits for it.
+    suspend fun page(userAgent: String?): RenderPage = newPage(userAgent)
+
     // A browser that never opens its page would keep the place of every other site.
     private suspend fun newPage(userAgent: String?): RenderPage =
         withTimeoutOrNull(PageOpenLimit) { factory.open(userAgent) }

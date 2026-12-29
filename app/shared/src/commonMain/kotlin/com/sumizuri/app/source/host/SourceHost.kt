@@ -1,7 +1,9 @@
 package com.sumizuri.app.source.host
 
 import com.notakari.hashiri.browser.PageBrowser
+import com.notakari.hashiri.net.HostRules
 import com.notakari.hashiri.net.HttpRules
+import com.notakari.hashiri.net.SourceHttp
 import com.notakari.hashiri.runtime.EngineHost
 import com.notakari.hashiri.runtime.EngineOptions
 import com.notakari.hashiri.runtime.LogLine
@@ -38,6 +40,9 @@ class SourceHost(
     // The settings as they are for the next call. A source reads them at once, where the database would have to be waited for.
     @Volatile
     var settings: Map<String, String> = emptyMap()
+
+    // Pictures the source leaves to the app, asked for with its cookies and past a bot check the way its other calls are.
+    val pictures by lazy { SourceHttp(label, http, HostRules(null), FreshRules, SiteLog(label), browser, this) }
 
     fun options(callTimeoutMs: Long) = EngineOptions(
         transport = http,

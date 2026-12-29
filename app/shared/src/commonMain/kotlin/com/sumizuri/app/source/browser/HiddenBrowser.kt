@@ -6,12 +6,14 @@ import com.notakari.hashiri.browser.PageBrowser
 import com.notakari.hashiri.browser.RenderRequest
 import com.notakari.hashiri.browser.RenderResult
 import com.sumizuri.app.core.log.AppLog
+import com.sumizuri.app.source.browser.page.RenderPage
 import com.sumizuri.app.source.browser.request.MaxRenderTimeout
 import com.sumizuri.app.source.host.BridgeException
 import com.sumizuri.app.source.host.net.AddressGuard
 import com.sumizuri.app.source.host.net.HttpHost
 import kotlin.time.Duration.Companion.seconds
 import com.notakari.hashiri.browser.ChallengeStillShowing as CheckStillShowing
+import com.notakari.hashiri.browser.RenderPage as EnginePage
 import com.sumizuri.app.source.browser.request.BrowserFetchRequest as AppFetchRequest
 import com.sumizuri.app.source.browser.request.RenderRequest as AppRenderRequest
 
@@ -65,6 +67,26 @@ class HiddenBrowser(
             )
         }
         return BrowserFetchResult(answer.statusCode, answer.url, answer.body, answer.headers, answer.binary)
+    }
+
+    override suspend fun page(userAgent: String?): EnginePage = OwnPage(broker.page(userAgent))
+
+    // A page an extension opens by itself, which may only go where the source may.
+    private inner class OwnPage(private val page: RenderPage) : EnginePage {
+        override val waits: Boolean get() = page.waits
+
+        override suspend fun load(url: String) = page.load(http.checked(url))
+
+        override suspend fun loadMarkup(html: String, baseUrl: String) {
+            if (html.length > MaxMarkup) throw BridgeException("The html is longer than ${MaxMarkup / 1_000_000} MB")
+            page.loadMarkup(html, http.checked(baseUrl))
+        }
+
+        override suspend fun eval(script: String): String = page.eval(script)
+
+        override suspend fun runFirst(script: String) = page.runFirst(script)
+
+        override suspend fun close() = page.close()
     }
 
     // Shows the page to the person and waits until they close it. The cookies stay in the browser, so what was passed holds for the hidden pages too.

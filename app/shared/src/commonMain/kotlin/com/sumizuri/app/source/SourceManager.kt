@@ -1,5 +1,7 @@
 package com.sumizuri.app.source
 
+import com.notakari.hashiri.jar.JarBody
+import com.notakari.hashiri.jar.JarOptions
 import com.notakari.hashiri.runtime.SourceRuntime
 import com.sumizuri.app.core.log.AppLog
 import com.sumizuri.app.data.local.LocalSources
@@ -16,6 +18,12 @@ import com.sumizuri.app.source.host.store.HomeNetwork
 import com.sumizuri.app.source.host.store.StorageHost
 import com.sumizuri.app.source.host.store.StoredBrowserFirstFlag
 import com.sumizuri.app.source.host.store.ValueStore
+import com.sumizuri.app.source.jar.JarFiles
+import com.sumizuri.app.source.jar.JarNotes
+import com.sumizuri.app.source.jar.LazyPage
+import com.sumizuri.app.source.jar.jarFolder
+import com.sumizuri.app.source.jar.jarPictures
+import com.sumizuri.app.source.jar.jarsRun
 import com.sumizuri.app.source.repo.EngineKind
 import com.sumizuri.app.source.repo.InstalledSource
 import com.sumizuri.app.source.repo.RepoClient
@@ -48,6 +56,12 @@ class SourceManager(
     private val cookies: CookieStore,
     // Opens a site in a window a person can see.
     private val opener: ChallengeSolver = ChallengeSolver {},
+    // The files of the extensions in JARs.
+    private val jars: JarFiles = JarFiles(jarFolder("")),
+    // Finds an installed source by its id, for a page that names its source.
+    private val find: suspend (String) -> InstalledSource? = { null },
+    // Whether extensions in JARs may run.
+    private val jarsOn: suspend () -> Boolean,
 ) {
     private class Running(val installed: InstalledSource, val source: ExtensionSource) {
         // Whether this is the source as it is installed now. The same version can come with other code, such as from another repo.
@@ -74,19 +88,50 @@ class SourceManager(
     var runningIds: List<String> = emptyList()
         private set
 
+    // The running sources, copied after every change too, so a page of one never waits while another starts.
+    @Volatile
+    private var live: Map<String, ExtensionSource> = emptyMap()
+
+    private fun tellRunning() {
+        runningIds = running.keys.toList()
+        live = running.mapValues { it.value.source }
+    }
+
     // One network engine for every source, made the first time a source starts. Each source still has its own client with its own cookies, but they share the connections and the threads of this one, where each used to start a pool of its own. Made once even when pictures and sources ask for it at the same moment.
     private val sharedEngine = lazy { HttpClient().engine }
 
     private fun engine(): HttpClientEngine = sharedEngine.value
 
     // The repo reads go through their own client, which never needs the hidden browser.
-    val repos = RepoClient(HttpHost(engine = engine()))
+    val repos = RepoClient(HttpHost(engine = engine()), jars, jarsOn)
 
     // Pictures of sites that put a bot check in front of them are loaded through the hidden browser.
-    val images = ImageHost(broker, values, cookies, engine = ::engine)
+    val images = ImageHost(broker, values, cookies, engine = ::engine, pages = ::pageOf)
 
     // Whether the person let a source reach the home network, where a media server may be.
     suspend fun mayReachHome(sourceId: String): Boolean = HomeNetwork.allowed(sourceId, values)
+
+    // One page of a chapter from the source that has it, which is started first when it does not run.
+    private suspend fun pageOf(page: LazyPage): ByteArray {
+        val source = live[page.sourceId] ?: run {
+            val installed =
+                find(page.sourceId) ?: throw IllegalStateException("The source of this page is not installed")
+            when (val opened = open(installed)) {
+                is SourceResult.Ok -> opened.value as? ExtensionSource
+                is SourceResult.Err -> throw IllegalStateException(opened.error.message)
+            }
+        }
+        return checkNotNull(source) { "This source has no pages of its own" }.picture(page)
+    }
+
+    // The file of an extension, ready to start. It is fetched again when it is not on this device, such as after a restore.
+    private suspend fun jarOf(installed: InstalledSource): JarBody? {
+        if (installed.engineKind != EngineKind.Jar) return null
+        check(jarsRun) { "This device is too old for extensions in JARs. They need Android 8 or newer." }
+        val notes = checkNotNull(JarNotes.of(installed.extra)) { "It is not known where the file of this extension is" }
+        val file = repos.jars.get(installed.name, installed.code, notes)
+        return JarBody(file, setOf(notes.signer), JarOptions(jarPictures, jars))
+    }
 
     // Gets the engine ready before the first source is opened, so that one does not wait for it. No site is asked for anything.
     suspend fun prepare() {
@@ -109,18 +154,29 @@ class SourceManager(
         ) {
             return@withLock SourceResult.Ok(LocalSources.open(installed.id))
         }
+        if (installed.engineKind == EngineKind.Jar && !jarsOn()) {
+            return@withLock SourceResult.Err(SourceError.JarsOff())
+        }
         val current = running[installed.id]
         if (current != null && current.runs(installed)) return@withLock SourceResult.Ok(current.source)
         current?.source?.close()
         running.remove(installed.id)
-        runningIds = running.keys.toList()
+        tellRunning()
         val began = TimeSource.Monotonic.markNow()
         try {
             val host = hostOf(installed, installed.id)
             host.storage.sealOld()
-            val source = inTime { ExtensionSource.open(runnable(installed), host).also { it.fillHeaders() } }
+            val source =
+                inTime {
+                    ExtensionSource
+                        .open(
+                            runnable(installed),
+                            host,
+                            jar = jarOf(installed),
+                        ).also { it.fillHeaders() }
+                }
             running[installed.id] = Running(installed, source)
-            runningIds = running.keys.toList()
+            tellRunning()
             AppLog.info(
                 "sources",
                 "started ${installed.id} version ${installed.version} in ${began.elapsedNow().inWholeMilliseconds} ms",
@@ -191,7 +247,18 @@ class SourceManager(
 
     suspend fun close(id: String) = lock.withLock {
         running.remove(id)?.source?.close()
-        runningIds = running.keys.toList()
+        tellRunning()
+    }
+
+    // Closes every extension in a JAR, for when they may not run any more.
+    suspend fun closeJars() = lock.withLock {
+        val jars = running.filterValues { it.installed.engineKind == EngineKind.Jar }
+        if (jars.isEmpty()) return@withLock
+        jars.forEach { (id, now) ->
+            now.source.close()
+            running.remove(id)
+        }
+        tellRunning()
     }
 
     // How many hidden browser pages are open now.
@@ -202,7 +269,7 @@ class SourceManager(
         lock.withLock {
             running.values.forEach { it.source.close() }
             running.clear()
-            runningIds = emptyList()
+            tellRunning()
         }
         broker.close()
         if (sharedEngine.isInitialized()) sharedEngine.value.close()

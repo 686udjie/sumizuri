@@ -7,15 +7,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sumizuri.app.data.LocalAppContainer
 import com.sumizuri.app.data.download.Online
 import com.sumizuri.app.data.model.SourceState
 import com.sumizuri.app.data.model.Title
 import com.sumizuri.app.feature.title.TitleCallbacks
 import com.sumizuri.app.feature.title.TitleState
 import com.sumizuri.app.shared.resources.Res
+import com.sumizuri.app.shared.resources.jars_off_source
+import com.sumizuri.app.shared.resources.jars_turn_on
 import com.sumizuri.app.shared.resources.migrate_title
 import com.sumizuri.app.shared.resources.source_missing_notice
 import com.sumizuri.app.shared.resources.source_off_notice
@@ -31,6 +35,10 @@ import com.sumizuri.app.ui.text.forKind
 @Composable
 internal fun UnreachableActions(state: TitleState, title: Title, calls: TitleCallbacks, modifier: Modifier = Modifier) {
     val off = title.sourceState == SourceState.Off
+    // The source may be off only because extensions made for Mihon are, and then the button turns those on.
+    val switch = LocalAppContainer.current.jarSwitch
+    val paused by remember(switch) { switch.paused }.collectAsStateWithLifecycle(emptySet())
+    val jarsOff = off && title.sourceId in paused
     val online by Online.state.collectAsStateWithLifecycle()
     val read = state.counted.count { it.read }
     // These lines often stand over the faded cover, so they are a step brighter than the usual quiet grey.
@@ -44,17 +52,23 @@ internal fun UnreachableActions(state: TitleState, title: Title, calls: TitleCal
             )
         }
         Text(
-            stringResource(
-                (if (off) Res.string.source_off_notice else Res.string.source_missing_notice).forKind(
-                    state.title?.kind,
-                ),
-                sourceName(state.title?.sourceId, state.sourceName.orEmpty()),
-            ),
+            if (jarsOff) {
+                stringResource(Res.string.jars_off_source)
+            } else {
+                stringResource(
+                    (if (off) Res.string.source_off_notice else Res.string.source_missing_notice).forKind(
+                        state.title?.kind,
+                    ),
+                    sourceName(state.title?.sourceId, state.sourceName.orEmpty()),
+                )
+            },
             style = MaterialTheme.typography.bodySmall,
             color = quiet,
         )
         if (off) {
-            InkButton(calls.onEnableSource, Modifier.fillMaxWidth()) { Text(stringResource(Res.string.source_turn_on)) }
+            InkButton(calls.onEnableSource, Modifier.fillMaxWidth()) {
+                Text(stringResource(if (jarsOff) Res.string.jars_turn_on else Res.string.source_turn_on))
+            }
             if (online) {
                 InkOutlinedButton(
                     calls.onMigrate,

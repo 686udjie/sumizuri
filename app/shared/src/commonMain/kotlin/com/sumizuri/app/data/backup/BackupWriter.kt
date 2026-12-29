@@ -10,6 +10,7 @@ import com.sumizuri.app.data.lists.listMarksOf
 import com.sumizuri.app.data.lists.listsJson
 import com.sumizuri.app.data.model.Kind
 import com.sumizuri.app.data.model.Status
+import com.sumizuri.app.data.settings.SettingKey
 import com.sumizuri.app.data.text.nowMillis
 import com.sumizuri.app.data.tracker.ImportedTrack
 import com.sumizuri.app.data.tracker.carried
@@ -37,7 +38,14 @@ data class BackupSummary(val titles: Int, val chapters: Int, val shelves: Int, v
 
 // Settings that only make sense on the device that has them: where the app was left and when it last checked for news. The sync settings of a device, under sync, stay on it too.
 private val LocalSettings =
-    setOf("session.place", "lastUpdateCheck", "lastSourceCheck", "sourceFolderPass", "backup.autoLast")
+    setOf(
+        "session.place",
+        "lastUpdateCheck",
+        "lastSourceCheck",
+        "sourceFolderPass",
+        "backup.autoLast",
+        SettingKey.MihonPaused,
+    )
 
 // Writes a Sumizuri backup of the open profile as JSON, title by title, so a big library is never held in memory whole.
 class BackupWriter(private val db: AppDatabase) {
@@ -52,6 +60,13 @@ class BackupWriter(private val db: AppDatabase) {
         val titles = db.titles().everything()
         val onShelves = db.categories().memberships().groupBy({ it.titleId }, { it.categoryId })
         val sources = db.sources().observeAll().first()
+        // A source that is only off because of the switch of its kind counts as on, as another device may have that on.
+        val paused = db
+            .settings()
+            .get(SettingKey.MihonPaused)
+            .orEmpty()
+            .split(',')
+            .toSet()
         val links = db.trackerLinks().everything().groupBy { it.titleId }
         val head = buildJsonObject {
             put("backupVersion", SumizuriBackupVersion)
@@ -82,7 +97,7 @@ class BackupWriter(private val db: AppDatabase) {
                                 put("baseUrl", source.baseUrl)
                                 put("code", source.code)
                                 put("extra", source.extra)
-                                put("enabled", source.enabled)
+                                put("enabled", source.enabled || source.id in paused)
                             }
                         },
                     ),

@@ -61,7 +61,7 @@ class BackupRestorer(
                         addMissing(existing, title)
                         skipped++
                         // It has no source yet, such as when the last restore was ended before the look for sources was done.
-                        candidates += SourceCandidate(existing, title.kind, title.url, title.sourceName)
+                        candidates += SourceCandidate(existing, title.kind, title.url, title.sourceName, title.originId)
                     } else {
                         // One title is written at once, which is much quicker than a write for each row and leaves no title half put in.
                         val id = db.withWriteTransaction {
@@ -70,7 +70,7 @@ class BackupRestorer(
                             id
                         }
                         if (existing == null) added++ else skipped++
-                        if (own == null) candidates += SourceCandidate(id, title.kind, title.url, title.sourceName)
+                        if (own == null) candidates += SourceCandidate(id, title.kind, title.url, title.sourceName, title.originId)
                     }
                 }
             } catch (error: CancellationException) {

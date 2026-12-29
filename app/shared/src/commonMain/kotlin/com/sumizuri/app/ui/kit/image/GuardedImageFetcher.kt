@@ -15,6 +15,7 @@ import com.sumizuri.app.data.library.KeptCovers
 import com.sumizuri.app.data.text.nowMillis
 import com.sumizuri.app.source.host.net.ImageException
 import com.sumizuri.app.source.host.net.ImageHost
+import com.sumizuri.app.source.jar.LazyPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -158,14 +159,17 @@ class GuardedImageFetcher(
         private val kept: List<KeptCovers> = emptyList(),
     ) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
-            if (data.scheme != "http" && data.scheme != "https") return null
+            // A page only its source can fetch has no usual way, so it comes from the disk cache or from the source.
+            val lazy = LazyPage.fits(data.toString())
+            if (!lazy && data.scheme != "http" && data.scheme != "https") return null
+            fun usual(options: Options) = if (lazy) null else plain.create(data, options, imageLoader)
             return GuardedImageFetcher(
                 data.toString(),
                 options,
                 images,
-                plain.create(data, options, imageLoader),
+                usual(options),
                 imageLoader,
-                { plain.create(data, options.copy(diskCachePolicy = CachePolicy.WRITE_ONLY), imageLoader) },
+                { usual(options.copy(diskCachePolicy = CachePolicy.WRITE_ONLY)) },
                 kept,
             )
         }

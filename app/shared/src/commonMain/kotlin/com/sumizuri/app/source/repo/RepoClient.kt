@@ -11,46 +11,61 @@ import com.sumizuri.app.source.SourceResult
 import com.sumizuri.app.source.host.FreshRules
 import com.sumizuri.app.source.host.net.HttpHost
 import com.sumizuri.app.source.host.net.SiteLog
+import com.sumizuri.app.source.jar.JarException
+import com.sumizuri.app.source.jar.JarFetch
+import com.sumizuri.app.source.jar.JarFiles
+import com.sumizuri.app.source.jar.JarNotes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 
 // The folders the source tree of a repo sorts its sources into by kind.
 private val RepoFolders = listOf("anime", "donghua", "drama", "western", "comics", "novels", "mixed")
 
 // Fetches a repo's index and the code of its sources, always through the host's address checks.
-class RepoClient(http: HttpHost) {
+class RepoClient(
+    http: HttpHost,
+    private val files: JarFiles,
+    // Whether extensions in JARs may be listed and installed.
+    private val jarsOn: suspend () -> Boolean,
+) {
     private val http = SourceHttp("repos", http, HostRules(null), FreshRules, SiteLog("repos"))
+
+    // The files of extensions in JARs, which are fetched once for all sources inside.
+    val jars = JarFetch(this.http, files)
 
     private suspend fun read(address: String): HttpResponse = http.send(HttpRequest(address))
 
-    // The address of a repo is tried with the name of its index after it, as the format lays a repo out, then as it is.
+    // Each place the index of a repo may be is tried in turn.
     suspend fun fetchIndex(url: String): SourceResult<RepoIndex> = guarded {
-        val tried = when {
-            url.endsWith(".json") && filesOnGitHub(url) == null -> listOf(url)
-
-            else -> listOfNotNull(
-                filesOnGitHub(url)?.let { "$it/versioning.json" },
-                "${url.trimEnd('/')}/versioning.json",
-                url,
-            )
-        }
         var first: Exception? = null
-        for (address in tried) {
+        for (address in indexPlaces(url)) {
             try {
-                val page = read(address)
+                val page = http.load(HttpRequest(address))
                 if (page.status !in 200..299) failure("The repo answered with status ${page.status}.")
-                return@guarded decodeRepoIndex(page.data, address)
+                return@guarded withContext(Dispatchers.Default) {
+                    jarIndex(page.body, address)?.also { if (!jarsOn()) throw Failure(SourceError.JarsOff(it.name)) }
+                        ?: decodeRepoIndex(page.body.decodeToString(), address)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                // The list was found, so no other place is tried.
+                if ((error as? Failure)?.error is SourceError.JarsOff) throw error
                 if (first == null) first = error
             }
         }
         throw first ?: Failure(SourceError.Network("The repo could not be read."))
     }
 
-    // Gives the source with its code, ready to install. A file with a hash in the index must match it.
-    suspend fun fetchSource(source: RepoSource, repoUrl: String?): SourceResult<InstalledSource> = guarded {
+    // Gives the source with its code, ready to install. A file with a hash in the index must match it. The one installed before, if there is one, must be signed by the same key when it is an extension in a JAR.
+    suspend fun fetchSource(
+        source: RepoSource,
+        repoUrl: String?,
+        before: InstalledSource? = null,
+    ): SourceResult<InstalledSource> = guarded {
+        if (source.engineKind == EngineKind.Jar) return@guarded installed(source, repoUrl, fetchJar(source, before))
         val page = fetchFile(source)
         if (page.data.isBlank()) failure("${source.name}: the file is empty.")
         source.sha256?.let { expected ->
@@ -58,20 +73,37 @@ class RepoClient(http: HttpHost) {
                 failure("${source.name}: the file does not match the hash its repo gave, so it was not installed.")
             }
         }
-        InstalledSource(
-            id = source.id,
-            repoUrl = repoUrl,
-            name = source.name,
-            lang = source.lang,
-            kind = source.kind,
-            engineKind = source.engineKind,
-            version = source.version,
-            iconUrl = source.iconUrl,
-            baseUrl = source.baseUrl,
-            code = page.data,
-            extra = source.extra,
-        )
+        installed(source, repoUrl, page.data)
     }
+
+    // Fetches the file of an extension unless it is here already, and gives what stands for it.
+    private suspend fun fetchJar(source: RepoSource, before: InstalledSource?): String {
+        if (!jarsOn()) throw Failure(SourceError.JarsOff())
+        val notes = JarNotes.of(source.extra) ?: failure("${source.name}: its list does not say where its file is.")
+        val known = before?.takeIf { it.engineKind == EngineKind.Jar }?.let { JarNotes.of(it.extra) }
+        if (known != null && known.signer != notes.signer) {
+            failure(
+                "${source.name}: this version is signed by another key than the one you have. Remove it first if you trust the new one.",
+            )
+        }
+        val code = files.codeOf(notes, source.version)
+        jars.get(source.name, code, notes)
+        return code
+    }
+
+    private fun installed(source: RepoSource, repoUrl: String?, code: String) = InstalledSource(
+        id = source.id,
+        repoUrl = repoUrl,
+        name = source.name,
+        lang = source.lang,
+        kind = source.kind,
+        engineKind = source.engineKind,
+        version = source.version,
+        iconUrl = source.iconUrl,
+        baseUrl = source.baseUrl,
+        code = code,
+        extra = source.extra,
+    )
 
     // The file of a source where the repo keeps it. A published repo has each source in a folder named for it, and the source tree of a repo, such as on GitHub, has it one folder deeper by its kind, so those folders are tried when the first place has nothing.
     private suspend fun fetchFile(source: RepoSource): HttpResponse {
@@ -110,6 +142,8 @@ class RepoClient(http: HttpHost) {
         throw error
     } catch (error: Failure) {
         SourceResult.Err(error.error)
+    } catch (error: JarException) {
+        SourceResult.Err(SourceError.Network(error.message ?: "The extension could not be fetched"))
     } catch (error: RepoFormatException) {
         SourceResult.Err(SourceError.Parse(error.message ?: "Not a valid repo index"))
     } catch (error: SourceNetworkException) {

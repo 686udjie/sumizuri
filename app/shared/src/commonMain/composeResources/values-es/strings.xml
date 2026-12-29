@@ -3391,6 +3391,15 @@
     <string name="settings_experimental_hint">Funciones que todavía se están probando. Pueden ir lentas, verse sin pulir o cambiar.</string>
     <string name="experimental_show">Mostrar la página experimental</string>
     <string name="experimental_show_hint">Agrega a los ajustes una página con funciones que todavía se están probando.</string>
+    <string name="experimental_jars">Extensiones de Mihon</string>
+    <string name="experimental_jars_hint">Ejecuta extensiones de manga hechas para Mihon. Algunas no funcionarán.</string>
+    <string name="experimental_jars_note">Al desactivarlo se ocultan sus fuentes. Tus títulos, tu progreso y tus descargas se quedan, y las fuentes vuelven cuando lo actives de nuevo.</string>
+    <string name="jars_off_title">Las extensiones de Mihon están desactivadas</string>
+    <string name="jars_off_repo">Estas extensiones están hechas para Mihon. Ejecutarlas aquí es experimental, así que algunas no funcionarán.</string>
+    <string name="jars_off_source">Este título viene de una extensión de Mihon, y están desactivadas.</string>
+    <string name="jars_off_missing">Puede que algunos de estos títulos necesiten extensiones de Mihon. Actívalas, agrega una lista que las tenga y vuelve a buscar las fuentes.</string>
+    <string name="jars_turn_on">Activar extensiones de Mihon</string>
+    <string name="jars_turn_on_add">Activar y agregar</string>
     <string name="experimental_pages">Traducir páginas de manga</string>
     <string name="experimental_pages_hint">Agrega el botón de traducir a los capítulos con imágenes. Las palabras nuevas se dibujan sobre la página.</string>
     <string name="experimental_pages_note">Los globos se leen en este dispositivo, y solo sus palabras van a Google Translate. Lee japonés, coreano, chino, ruso, vietnamita y la mayoría de los idiomas con letras latinas. Una página tarda unos segundos, y más en un teléfono lento.</string>

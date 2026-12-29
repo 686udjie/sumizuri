@@ -58,7 +58,14 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           cd "$SRCROOT/.."
-          ./gradlew :app:shared:embedAndSignAppleFrameworkForXcode
+          ./gradlew :app:shared:embedAndSignAppleFrameworkForXcode :app:shared:phoneFiles
+    postCompileScripts:
+      # The engine reads these two when it translates an extension in a JAR.
+      - name: Bring the engine files
+        basedOnDependencyAnalysis: false
+        script: |
+          mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          cp "$SRCROOT/../app/shared/build/phone-files/"* "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/"
   # The widgets of the home screen, which show what the app leaves in the folder they share. They need iOS 17 while the app itself does not.
   SumizuriWidgets:
     type: app-extension

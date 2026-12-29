@@ -56,6 +56,7 @@ import com.sumizuri.app.shared.resources.appupdate_new_version
 import com.sumizuri.app.shared.resources.appupdate_prerelease
 import com.sumizuri.app.shared.resources.appupdate_source
 import com.sumizuri.app.shared.resources.appupdate_title
+import com.sumizuri.app.shared.resources.browse_look
 import com.sumizuri.app.shared.resources.chapter_filter_bookmarked
 import com.sumizuri.app.shared.resources.chapter_filter_downloaded
 import com.sumizuri.app.shared.resources.chapter_filter_title
@@ -85,7 +86,6 @@ import com.sumizuri.app.shared.resources.display_style
 import com.sumizuri.app.shared.resources.display_title
 import com.sumizuri.app.shared.resources.download_ahead
 import com.sumizuri.app.shared.resources.download_chapters_at_once
-import com.sumizuri.app.shared.resources.download_try_again
 import com.sumizuri.app.shared.resources.download_delete_after
 import com.sumizuri.app.shared.resources.download_delete_on_mark
 import com.sumizuri.app.shared.resources.download_keep_bookmarked
@@ -99,8 +99,11 @@ import com.sumizuri.app.shared.resources.download_retry_all
 import com.sumizuri.app.shared.resources.download_settings_hint
 import com.sumizuri.app.shared.resources.download_skip_shelves
 import com.sumizuri.app.shared.resources.download_title
+import com.sumizuri.app.shared.resources.download_try_again
 import com.sumizuri.app.shared.resources.download_wifi_only
+import com.sumizuri.app.shared.resources.experimental_jars
 import com.sumizuri.app.shared.resources.experimental_show
+import com.sumizuri.app.shared.resources.greetings_title
 import com.sumizuri.app.shared.resources.hide_age_rated
 import com.sumizuri.app.shared.resources.home_widgets_hint
 import com.sumizuri.app.shared.resources.home_widgets_title
@@ -173,11 +176,11 @@ import com.sumizuri.app.shared.resources.settings_appearance
 import com.sumizuri.app.shared.resources.settings_backup
 import com.sumizuri.app.shared.resources.settings_compact_lists
 import com.sumizuri.app.shared.resources.settings_diagnostics
+import com.sumizuri.app.shared.resources.settings_glass
 import com.sumizuri.app.shared.resources.settings_home_parts
 import com.sumizuri.app.shared.resources.settings_import_page
 import com.sumizuri.app.shared.resources.settings_import_page_hint
 import com.sumizuri.app.shared.resources.settings_language
-import com.sumizuri.app.shared.resources.browse_look
 import com.sumizuri.app.shared.resources.settings_layout
 import com.sumizuri.app.shared.resources.settings_library_updates
 import com.sumizuri.app.shared.resources.settings_logs
@@ -188,9 +191,7 @@ import com.sumizuri.app.shared.resources.settings_nav_style
 import com.sumizuri.app.shared.resources.settings_nav_swipe
 import com.sumizuri.app.shared.resources.settings_network
 import com.sumizuri.app.shared.resources.settings_network_hint
-import com.sumizuri.app.shared.resources.settings_glass
 import com.sumizuri.app.shared.resources.settings_oled
-import com.sumizuri.app.shared.resources.greetings_title
 import com.sumizuri.app.shared.resources.settings_oled_glow
 import com.sumizuri.app.shared.resources.settings_player
 import com.sumizuri.app.shared.resources.settings_player_hint
@@ -240,11 +241,12 @@ import com.sumizuri.app.shared.resources.update_skip_not_started
 import com.sumizuri.app.shared.resources.update_skip_unread
 import com.sumizuri.app.shared.resources.update_wifi_only
 import com.sumizuri.app.shared.resources.web_in_app
+import com.sumizuri.app.source.jar.jarsRun
+import com.sumizuri.app.ui.language.pluralStringResource
+import com.sumizuri.app.ui.language.stringResource
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
-import com.sumizuri.app.ui.language.pluralStringResource
-import com.sumizuri.app.ui.language.stringResource
 
 // The pages of the settings with what each is set to now. This list is the one place that says which pages there are, so the home and the search both come from it. The words a search can find inside a page are the names of the settings in it.
 @Composable
@@ -308,7 +310,7 @@ internal fun settingsPages(now: SettingsNow, opens: SettingsOpens): List<Setting
         // System
         add(page(SettingsGroup.System, Icons.Outlined.Lock, stringResource(Res.string.settings_security), stringResource(Res.string.settings_security_hint), listOf(Res.string.lock_on, Res.string.lock_after, Res.string.lock_now, Res.string.profile_pin, Res.string.secure_screen, Res.string.incognito_mode, Res.string.hide_age_rated), SettingsTarget.Security))
         if (networkSupported) add(page(SettingsGroup.System, Icons.Outlined.Lan, stringResource(Res.string.settings_network), stringResource(Res.string.settings_network_hint), listOf(Res.string.network_routes_title, Res.string.network_connections, Res.string.network_type_wireguard), SettingsTarget.Network))
-        add(page(SettingsGroup.System, Icons.Outlined.Tune, stringResource(Res.string.settings_advanced), stringResource(Res.string.settings_advanced_hint), listOf(Res.string.advanced_reset_look, Res.string.advanced_reset_library, Res.string.advanced_reset_reader, Res.string.settings_diagnostics, Res.string.settings_logs, Res.string.diagnostics_copy, Res.string.diagnostics_safe_next) + listOfNotNull(Res.string.experimental_show.takeIf { HasExperiments }), SettingsTarget.Advanced))
+        add(page(SettingsGroup.System, Icons.Outlined.Tune, stringResource(Res.string.settings_advanced), stringResource(Res.string.settings_advanced_hint), listOf(Res.string.advanced_reset_look, Res.string.advanced_reset_library, Res.string.advanced_reset_reader, Res.string.settings_diagnostics, Res.string.settings_logs, Res.string.diagnostics_copy, Res.string.diagnostics_safe_next) + listOfNotNull(Res.string.experimental_show.takeIf { HasExperiments }, Res.string.experimental_jars.takeIf { jarsRun }), SettingsTarget.Advanced))
         add(page(SettingsGroup.System, Icons.Outlined.Info, stringResource(Res.string.settings_about), updateLine, listOf(Res.string.about_licenses, Res.string.legal_title, Res.string.privacy_title, Res.string.appupdate_title, Res.string.appupdate_check_now, Res.string.appupdate_auto_check, Res.string.appupdate_prerelease, Res.string.appupdate_source, Res.string.appupdate_changes), SettingsTarget.About))
     }
 }

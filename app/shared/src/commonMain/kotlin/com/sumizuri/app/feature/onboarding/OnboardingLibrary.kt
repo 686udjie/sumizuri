@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sumizuri.app.data.LocalAppContainer
-import com.sumizuri.app.data.sources.RepoMigration
 import com.sumizuri.app.feature.backup.BackupCalls
 import com.sumizuri.app.feature.backup.BackupDialogs
 import com.sumizuri.app.feature.backup.BackupState
@@ -43,8 +42,7 @@ import com.sumizuri.app.feature.backup.BackupViewModel
 import com.sumizuri.app.feature.backup.RestoreRow
 import com.sumizuri.app.feature.backup.restoredText
 import com.sumizuri.app.feature.browse.extensions.AddRepoDialog
-import com.sumizuri.app.feature.browse.extensions.ExtensionsViewModel
-import com.sumizuri.app.feature.browse.extensions.SourceFileImporter
+import com.sumizuri.app.feature.browse.extensions.extensionsModel
 import com.sumizuri.app.shared.resources.Res
 import com.sumizuri.app.shared.resources.backup_done_matched
 import com.sumizuri.app.shared.resources.backup_matching
@@ -86,14 +84,7 @@ internal fun LibraryStep(onMigrate: (List<Long>) -> Unit, onSync: () -> Unit) {
         )
     }
     // The repos come first, as a new app has no sources and finds no titles without one.
-    val extensions = viewModel {
-        ExtensionsViewModel(
-            container.repos,
-            container.updates,
-            SourceFileImporter(container.manager, container.sources),
-            RepoMigration(container.manager.repos, container.sources, container.database),
-        )
-    }
+    val extensions = viewModel { extensionsModel(container) }
     val sources by extensions.state.collectAsStateWithLifecycle()
     StepHeader(stringResource(Res.string.onboarding_library_title), stringResource(Res.string.onboarding_library_text))
     AnimatedContent(state.phase(), Modifier.fillMaxWidth().rise(2), transitionSpec = { (fadeIn(tween(300)) + scaleIn(initialScale = 0.96f)) togetherWith fadeOut(tween(180)) }, label = "library") { phase ->

@@ -42,7 +42,7 @@ suspend fun applyPair(pack: PairPackage, place: PairPlace): PairResult {
     val problems = mutableListOf<String>()
     var repos = 0
     for (url in pack.repos.distinct()) {
-        when (place.repos.add(url)) {
+        when (place.repos.add(url, evenOff = true)) {
             null -> repos++
             is RepoProblem.AlreadyAdded -> Unit
             else -> problems += url

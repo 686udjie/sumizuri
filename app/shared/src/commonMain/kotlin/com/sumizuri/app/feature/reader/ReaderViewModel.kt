@@ -2,8 +2,10 @@ package com.sumizuri.app.feature.reader
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sumizuri.app.core.log.AppLog
 import com.sumizuri.app.data.download.AutoDownloads
 import com.sumizuri.app.data.download.Downloader
+import com.sumizuri.app.data.library.CoverFiles
 import com.sumizuri.app.data.library.LibraryRepository
 import com.sumizuri.app.data.model.ChapterPlace
 import com.sumizuri.app.data.model.reader.ReaderMode
@@ -24,9 +26,11 @@ import com.sumizuri.app.source.SourceError
 import com.sumizuri.app.source.SourceManager
 import com.sumizuri.app.source.SourceResult
 import com.sumizuri.app.source.browser.ChallengeSolver
+import com.sumizuri.app.source.jar.LazyPage
 import com.sumizuri.app.source.repo.InstalledSource
 import com.sumizuri.app.source.repo.pictureHeaders
 import com.sumizuri.app.source.valueOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +53,7 @@ class ReaderViewModel(
     private val solver: ChallengeSolver,
     private val downloads: Downloader,
     private val auto: AutoDownloads,
+    private val covers: CoverFiles,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ReaderState())
     val state: StateFlow<ReaderState> = mutableState
@@ -132,7 +137,20 @@ class ReaderViewModel(
     // Makes the picture of a page the cover of the title.
     fun onSetCover(url: String) {
         val here = place ?: return
-        viewModelScope.launch { library.setCustomCover(here.titleId, url) }
+        viewModelScope.launch {
+            // A page only its source can fetch is kept as a file, so the cover stays when the source goes.
+            val address = if (LazyPage.fits(url)) keptPage(here.titleId, url) ?: return@launch else url
+            library.setCustomCover(here.titleId, address)
+        }
+    }
+
+    private suspend fun keptPage(titleId: Long, url: String): String? = try {
+        covers.save(titleId, manager.images.load(url))
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        AppLog.warn("reader", "the page could not be kept as a cover, ${error.message}")
+        null
     }
 
     fun onSettings(settings: ReaderSettings) {

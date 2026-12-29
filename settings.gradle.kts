@@ -46,4 +46,5 @@ val engine = listOfNotNull(providers.gradleProperty("hashiri").orNull, "engine",
     ?: error(
         "The engine is missing. Run git submodule update --init, or clone https://github.com/Sumizuri/Hashiri beside this folder.",
     )
-includeBuild(engine)
+// The name stays the same whatever the folder is called, as the iPhone build asks for it by name.
+includeBuild(engine) { name = "hashiri" }

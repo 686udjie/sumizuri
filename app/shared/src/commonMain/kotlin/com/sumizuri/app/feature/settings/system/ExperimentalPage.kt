@@ -3,6 +3,7 @@ package com.sumizuri.app.feature.settings.system
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Text
@@ -20,6 +21,9 @@ import com.sumizuri.app.data.translate.models.ModelState
 import com.sumizuri.app.data.translate.models.ModelStore
 import com.sumizuri.app.feature.settings.SettingsPageFrame
 import com.sumizuri.app.shared.resources.Res
+import com.sumizuri.app.shared.resources.experimental_jars
+import com.sumizuri.app.shared.resources.experimental_jars_hint
+import com.sumizuri.app.shared.resources.experimental_jars_note
 import com.sumizuri.app.shared.resources.experimental_models
 import com.sumizuri.app.shared.resources.experimental_models_failed
 import com.sumizuri.app.shared.resources.experimental_models_fetching
@@ -33,6 +37,7 @@ import com.sumizuri.app.shared.resources.experimental_pages_note
 import com.sumizuri.app.shared.resources.remove
 import com.sumizuri.app.shared.resources.settings_experimental
 import com.sumizuri.app.shared.resources.settings_experimental_hint
+import com.sumizuri.app.source.jar.jarsRun
 import com.sumizuri.app.ui.kit.art.InkLinearProgressIndicator
 import com.sumizuri.app.ui.kit.art.InkTextButton
 import com.sumizuri.app.ui.kit.setting.SettingIcon
@@ -43,7 +48,7 @@ import com.sumizuri.app.ui.language.stringResource
 import kotlinx.coroutines.launch
 
 // Whether any feature is being tried out on this kind of device. While none is, the switch and the page stay out of the settings.
-val HasExperiments: Boolean get() = CanRunModels
+val HasExperiments: Boolean get() = CanRunModels || jarsRun
 
 private const val Megabyte = 1_000_000L
 
@@ -54,19 +59,36 @@ fun ExperimentalRoute(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val pages by remember(container) { container.settings.flag(SettingKey.PageTranslation, false) }
         .collectAsStateWithLifecycle(false)
+    val jars by remember(container) { container.jarSwitch.on }.collectAsStateWithLifecycle(false)
     SettingsPageFrame(Res.string.settings_experimental, onBack, subtitle = Res.string.settings_experimental_hint) {
-        // Manga pages put in the language of the app, with the models that read them.
-        SettingsSection(null, Res.string.experimental_pages_note) {
-            padded {
-                SwitchSetting(
-                    Res.string.experimental_pages,
-                    pages,
-                    { on -> scope.launch { container.settings.setFlag(SettingKey.PageTranslation, on) } },
-                    Res.string.experimental_pages_hint,
-                    icon = Icons.Outlined.Translate,
-                )
+        // Extensions made for Mihon, which run translated.
+        if (jarsRun) {
+            SettingsSection(null, Res.string.experimental_jars_note) {
+                padded {
+                    SwitchSetting(
+                        Res.string.experimental_jars,
+                        jars,
+                        { on -> scope.launch { container.jarSwitch.set(on) } },
+                        Res.string.experimental_jars_hint,
+                        icon = Icons.Outlined.Extension,
+                    )
+                }
             }
-            if (pages) row { ModelsRow(container.pageModels) }
+        }
+        // Manga pages put in the language of the app, with the models that read them.
+        if (CanRunModels) {
+            SettingsSection(null, Res.string.experimental_pages_note) {
+                padded {
+                    SwitchSetting(
+                        Res.string.experimental_pages,
+                        pages,
+                        { on -> scope.launch { container.settings.setFlag(SettingKey.PageTranslation, on) } },
+                        Res.string.experimental_pages_hint,
+                        icon = Icons.Outlined.Translate,
+                    )
+                }
+                if (pages) row { ModelsRow(container.pageModels) }
+            }
         }
     }
 }
