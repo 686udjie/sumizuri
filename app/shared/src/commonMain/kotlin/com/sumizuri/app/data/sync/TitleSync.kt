@@ -37,8 +37,8 @@ import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
 
 // How many titles are asked at once in all, and at most from one source.
-private const val AtOnce = 30
-private const val PerSource = 10
+private const val AtOnce = 6
+private const val PerSource = 2
 
 // The pause before a title that failed for a passing reason is asked again.
 private const val RetryGapMs = 1_500L

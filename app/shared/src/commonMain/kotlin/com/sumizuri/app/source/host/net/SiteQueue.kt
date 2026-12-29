@@ -1,9 +1,15 @@
 package com.sumizuri.app.source.host.net
 
+import com.sumizuri.app.data.net.hostOf
 import com.sumizuri.app.data.text.nowMillis
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.statement.request
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentLength
+import io.ktor.util.AttributeKey
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -11,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 // The most requests any site gets at once.
 internal const val MostAtOnce = 50
@@ -21,17 +28,42 @@ private const val TryMoreAfter = 200
 // The engine of the sources and the pictures, as the usual one lets only a few requests go to one site at once.
 internal expect fun siteEngine(): HttpClientEngine
 
+// A file bigger than this gives its place back once it starts, as a long video would keep the others waiting for minutes.
+private const val BigFile = 5L * 1024 * 1024
+
+private val Place = AttributeKey<CompletableJob>("SitePlace")
+
 // Has the requests of a web client wait in the queue of their site, which every client shares, and keep their place until the whole answer is read.
 internal val QueuesBySite = createClientPlugin("QueuesBySite") {
     onRequest { request, _ ->
         val queue = siteQueue(request.url.host)
         queue.enter()
-        request.executionContext.invokeOnCompletion(queue::leave)
+        val place = Job()
+        place.invokeOnCompletion(queue::leave)
+        request.attributes.put(Place, place)
+        request.executionContext.invokeOnCompletion {
+            if (it ==
+                null
+            ) {
+                place.complete()
+            } else {
+                place.completeExceptionally(it)
+            }
+        }
     }
     onResponse { response ->
-        busyWait(response.status.value, response.headers)?.let(siteQueue(response.request.url.host)::busy)
+        val after = response.headers[HttpHeaders.RetryAfter]
+        val busy = response.status.value == 429 || (response.status.value == 503 && after != null)
+        // A bot check does not go away by waiting.
+        if (busy && response.headers["cf-mitigated"] == null) {
+            siteQueue(response.request.url.host).busy((after?.trim()?.toLongOrNull() ?: 2).coerceIn(1, 30).seconds)
+        }
+        if ((response.contentLength() ?: 0) > BigFile) response.call.attributes[Place].complete()
     }
 }
+
+// Whether a site had its requests wait within the time given, so a download that stood still for that is not taken for a slow one.
+internal fun restedLately(url: String, withinMs: Long): Boolean = siteQueue(hostOf(url)).restedWithin(withinMs)
 
 private val queues = MutableStateFlow<Map<String, SiteQueue>>(emptyMap())
 
@@ -57,6 +89,8 @@ private class SiteQueue {
             }
         }
     }
+
+    fun restedWithin(ms: Long) = nowMillis() - state.value.restUntil < ms
 
     fun leave(failure: Throwable?) = state.update {
         (if (failure == null) it.answered() else it).copy(running = it.running - 1)
