@@ -37,6 +37,7 @@ fun ReaderRoute(
             container.solver,
             container.downloads,
             container.autoDownloads,
+            container.coverFiles,
         )
     }
     val state by viewModel.state.collectAsStateWithLifecycle()

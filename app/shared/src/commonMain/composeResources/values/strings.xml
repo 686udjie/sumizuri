@@ -2216,6 +2216,15 @@
     <string name="settings_experimental_hint">Features still being tried out. They may be slow, look rough or change.</string>
     <string name="experimental_show">Show the experimental page</string>
     <string name="experimental_show_hint">Adds a page to the settings with features still being tried out.</string>
+    <string name="experimental_jars">Mihon extensions</string>
+    <string name="experimental_jars_hint">Runs manga extensions made for Mihon. Some won't work.</string>
+    <string name="experimental_jars_note">Turning this off hides their sources. Your titles, progress and downloads stay, and the sources come back when you turn it on again.</string>
+    <string name="jars_off_title">Mihon extensions are off</string>
+    <string name="jars_off_repo">These extensions are made for Mihon. Running them here is experimental, so some won't work.</string>
+    <string name="jars_off_source">This title comes from a Mihon extension, and those are turned off.</string>
+    <string name="jars_off_missing">Some of these titles may need Mihon extensions. Turn them on, add a list that has them, then look for the sources again.</string>
+    <string name="jars_turn_on">Turn on Mihon extensions</string>
+    <string name="jars_turn_on_add">Turn on and add</string>
     <string name="experimental_pages">Translate manga pages</string>
     <string name="experimental_pages_hint">Adds the translate button to chapters with pictures. The new words are drawn over the page.</string>
     <string name="experimental_pages_note">Bubbles are read on this device, and only their words go to Google Translate. It reads Japanese, Korean, Chinese, Russian, Vietnamese and most languages in Latin letters. A page takes a few seconds, and more on a slow phone.</string>

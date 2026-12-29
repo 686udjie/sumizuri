@@ -24,6 +24,10 @@ object SettingKey {
     // Whether manga pages can be translated, with the models that read them on the device.
     const val PageTranslation = "experimental.pageTranslation"
 
+    // Whether extensions made for Mihon may run, and the sources that are off only because they may not.
+    const val MihonExtensions = "experimental.mihonExtensions"
+    const val MihonPaused = "experimental.mihonPaused"
+
     // The banner of covers on the profile was tried out behind this switch. A layout saved before the page had tops shows the banner when it was on.
     const val ProfileBanner = "experimental.profileBanner"
 
@@ -130,6 +134,8 @@ object SettingKey {
     const val LockOn = "security.lock"
     const val LockAfter = "security.lockAfter"
     const val LockPin = "security.pin"
+    const val LockWrong = "security.pinWrong"
+    const val LockWaitUntil = "security.pinWaitUntil"
     const val SecureScreen = "security.secureScreen"
 
     // From which age titles that sources rate are left out of their lists and searches, 0 for none.

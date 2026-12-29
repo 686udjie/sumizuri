@@ -14,7 +14,7 @@ fun RepoRoute(repo: Repo, onBack: () -> Unit) {
     val viewModel =
         viewModel(
             key = "repo_${repo.url}",
-        ) { RepoViewModel(repo, container.sources, container.manager, container.library) }
+        ) { RepoViewModel(repo, container.sources, container.manager, container.library, container.jarSwitch) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val copy = rememberCopyText()
     val actions = RepoActions(
@@ -28,6 +28,7 @@ fun RepoRoute(repo: Repo, onBack: () -> Unit) {
         onShowNsfw = viewModel::onShowNsfw,
         onUpdateAll = viewModel::onUpdateAll,
         onCopyAddress = { copy(repo.url) },
+        onTurnOnJars = viewModel::onTurnOnJars,
         onBack = onBack,
     )
     RepoScreen(state, actions)

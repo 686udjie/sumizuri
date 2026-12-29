@@ -99,6 +99,7 @@ fun readSumizuriBackup(root: JsonObject): ImportedBackup {
                 chapters = entry.list("chapters").map { chapter ->
                     val url = chapter.text("url")
                     val read = chapter.flag("consumed")
+                    val part = (chapter["progressPart"] as? JsonPrimitive)?.doubleOrNull?.coerceIn(0.0, 1.0)
                     ImportedChapter(
                         url = url,
                         number = (chapter["number"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
@@ -106,20 +107,23 @@ fun readSumizuriBackup(root: JsonObject): ImportedBackup {
                         uploadedAt = timeOf(chapter.text("dateUploaded")) ?: 0L,
                         read = read,
                         readAt = if (read) timeOf(chapter.text("consumedAt")) ?: sittings[url] else null,
-                        position = if (read) {
+                        position = if (read && part == null) {
                             null
                         } else {
                             (chapter["progressPosition"] as? JsonPrimitive)
                                 ?.doubleOrNull
-                                ?.takeIf {
-                                    it >
-                                        0
-                                }?.coerceAtMost(1.0)
+                                ?.takeIf { it > 0 || part != null }
+                                ?.coerceIn(0.0, 1.0)
                         },
                         bookmarked = chapter.flag("bookmarked"),
                         season = chapter.text("season").ifEmpty { null },
                         seasonName = chapter.text("seasonName").ifEmpty { null },
                         seasonCoverUrl = chapter.text("seasonCoverUrl").ifEmpty { null },
+                        part = part,
+                        scanlator = chapter.text("scanlator").ifEmpty { null },
+                        language = chapter.text("language").ifEmpty { null },
+                        volume = (chapter["volume"] as? JsonPrimitive)?.doubleOrNull,
+                        thumbnailUrl = chapter.text("thumbnailUrl").ifEmpty { null },
                     )
                 },
                 sourceId = if (ours) entry.text("sourceId").ifEmpty { null } else null,
@@ -131,6 +135,9 @@ fun readSumizuriBackup(root: JsonObject): ImportedBackup {
                 genres = entry.strings("genres"),
                 rating = (entry["rating"] as? JsonPrimitive)?.doubleOrNull,
                 webUrl = entry.text("webUrl").ifEmpty { null },
+                volumesId = entry.text("volumesId").ifEmpty { null },
+                ageRating = entry.int("ageRating"),
+                altNames = entry.text("altNames"),
                 trackers = (entry["trackers"] as? JsonArray).orEmpty().mapNotNull {
                     runCatching { Lenient.decodeFromJsonElement(ImportedTrack.serializer(), it) }.getOrNull()
                 },

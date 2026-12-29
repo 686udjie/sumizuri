@@ -38,7 +38,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.StringResource
-import kotlin.math.abs
 import kotlin.time.Duration.Companion.seconds
 
 // The episode list, the videos and the one that plays, behind the screen of the player. It opens episodes in place, picks the video the person likes, plays it from where it was left, keeps the place, starts again quietly when the connection drops, and goes on to the next episode when one ends.
@@ -117,6 +116,7 @@ internal class PlayerSession(
         if (quality != null) scope.launch { prefsRepository.update { it.copy(preferredQuality = quality) } }
         val at = engine.state.value.positionMs
         val mine = ++generation
+        recovering = false
         log.add("Switching to ${choice.quality ?: "another video"}")
         setPhase(PlayerPhase.Loading)
         scope.launch { play(choice, mine, startAt = at) }
@@ -156,34 +156,44 @@ internal class PlayerSession(
     private suspend fun open(id: Long) {
         save(snapshot())
         val mine = ++generation
+        recovering = false
         currentId = id
         retries.reset()
         servers.clear()
         extraSubtitles = emptyList()
         lastSave = 0
         mutable.update { it.copy(phase = PlayerPhase.Loading, failure = null, videos = emptyList(), current = null) }
-        val here = library.chapterPlace(id) ?: return failSource(Res.string.reader_chapter_gone)
+        // Another episode can be opened while this one waits, and then nothing of this one may show or play.
+        val here = library.chapterPlace(id)
+        val hidden = here?.let { reading.observe(it.titleId).first().incognito }
+        if (mine != generation) return
+        if (here == null) return failSource(Res.string.reader_chapter_gone)
         place = here
-        incognito = reading.observe(here.titleId).first().incognito
+        incognito = hidden == true
         refreshEpisodes(here.titleId)
+        if (mine != generation) return
         val now = mutable.value
         log.add("Episode ${now.index + 1} of ${now.episodes.size}: ${here.name ?: here.number}\n    ${here.url}")
         // A saved episode plays from the device, with no source and no connection.
-        downloads.savedVideo(here.titleId, id)?.let { saved ->
+        val saved = downloads.savedVideo(here.titleId, id)
+        if (mine != generation) return
+        if (saved != null) {
             log.add("Playing the saved copy")
             mutable.update { it.copy(videos = listOf(saved)) }
             return play(saved, mine)
         }
-        val found = sources.find(here.sourceId) ?: return failSource(Res.string.reader_source_missing)
+        val found = sources.find(here.sourceId)
+        if (mine != generation) return
+        if (found == null) return failSource(Res.string.reader_source_missing)
         if (!found.enabled) return failSource(Res.string.reader_source_off)
         log.add("Asking ${found.name} for the videos...")
         val asked = nowMillis()
         val opened = when (val result = manager.open(found)) {
-            is SourceResult.Err -> return failSource(result.error)
+            is SourceResult.Err -> return failSource(result.error, mine)
             is SourceResult.Ok -> result.value
         }
         val listed = when (val result = opened.videos(SourceChapter(url = here.url, title = ""))) {
-            is SourceResult.Err -> return failSource(result.error)
+            is SourceResult.Err -> return failSource(result.error, mine)
             is SourceResult.Ok -> result.value
         }
         if (mine != generation) return
@@ -214,6 +224,7 @@ internal class PlayerSession(
         val list = library.chaptersInOrder(titleId, open = currentId).first().map {
             EpisodeRef(it.id, it.number, it.name, it.read, it.season, it.seasonName)
         }
+        if (place?.titleId != titleId) return
         val index = list.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
         mutable.update { it.copy(titleName = place?.titleName.orEmpty(), episodes = list, index = index) }
     }
@@ -245,7 +256,7 @@ internal class PlayerSession(
         engine.play()
         log.add("Playing")
         setPhase(PlayerPhase.Ready)
-        if (startAt == null) applyStartPreferences(mine)
+        if (startAt == null) engine.applyStart(mutable.value.prefs, log) { mine == generation }
     }
 
     // A video that did not start. When the person chose so, the next server opens in its place, and the failure shows only when none is left.
@@ -254,29 +265,6 @@ internal class PlayerSession(
         if (next == null || failure.kind == FailureKind.EngineMissing) return fail(failure)
         log.add("Trying ${next.quality ?: "the next video"} instead", problem = true)
         play(next, mine, startAt)
-    }
-
-    // Applies the speed and the subtitle the person likes to a video that just started. A choice that cannot be applied never stops the episode.
-    private suspend fun applyStartPreferences(mine: Int) {
-        val prefs = mutable.value.prefs
-        if (abs(prefs.speed - 1f) > 0.001f) {
-            engine.setSpeed(prefs.speed)
-            log.add("Speed ${prefs.speed}x")
-        }
-        if (!prefs.showSubtitles) {
-            engine.selectSubtitle(null)
-            log.add("Subtitles off, as set")
-            return
-        }
-        val tracks = withTimeoutOrNull(3.seconds) { engine.state.first { it.subtitles.isNotEmpty() } }?.subtitles
-        if (mine != generation) return
-        val choice = tracks?.let { VideoChoice.alwaysOn(it, emptyList(), prefs.subtitleLanguage) }?.track
-        if (choice == null) {
-            log.add("This episode has no subtitles")
-            return
-        }
-        engine.selectSubtitle(choice.id)
-        log.add("Subtitles: ${choice.label}")
     }
 
     // Watches the engine for what the session reacts to: the place to keep, the end of an episode, and errors.
@@ -335,7 +323,8 @@ internal class PlayerSession(
             delay(1.seconds)
             if (mine == generation) play(video, mine, startAt = at)
         } finally {
-            recovering = false
+            // Another video that was opened meanwhile has a recovery of its own.
+            if (mine == generation) recovering = false
         }
     }
 
@@ -382,7 +371,8 @@ internal class PlayerSession(
     // A failure of the episode itself, such as a chapter that is gone or a source that is missing or turned off.
     private fun failSource(note: StringResource) = fail(PlayerFailure(FailureKind.Source, note = note))
 
-    private fun failSource(error: SourceError) {
+    private fun failSource(error: SourceError, mine: Int) {
+        if (mine != generation) return
         log.add("The source failed: ${error.message}", problem = true)
         fail(PlayerFailure(FailureKind.Source, error.message, (error as? SourceError.Challenge)?.url))
     }

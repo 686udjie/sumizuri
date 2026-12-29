@@ -35,6 +35,9 @@ private val DeviceNames = setOf(
     "library.update.notify",
     "library.update.noticeAsked",
     "player.lockLandscape",
+    // Each device is asked by itself whether it may run them.
+    "experimental.mihonExtensions",
+    "experimental.mihonPaused",
 )
 
 // The parts of the reader that depend on the screen in hand, for the defaults and for each title alike.

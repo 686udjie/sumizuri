@@ -120,7 +120,10 @@ kotlin {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.compose.resources)
-            implementation(libs.quickjs)
+            // Runs the sources. It is the engine Tsukuri tests them with.
+            implementation("com.notakari:hashiri")
+            // Translates extensions of phone apps that come in a JAR.
+            implementation("com.notakari:hashiri-jar")
             implementation(libs.ksoup)
             implementation(libs.ktor.client.core)
             // The formats and keys of sync, shared with the sync server.
@@ -156,6 +159,15 @@ dependencies {
     add("kspJvm", libs.androidx.room3.compiler)
     add("kspIosArm64", libs.androidx.room3.compiler)
     add("kspIosSimulatorArm64", libs.androidx.room3.compiler)
+}
+
+// The two files the engine needs beside the iPhone app to run extensions in JARs, since a library can not carry files there.
+val phoneFiles = tasks.register<Sync>("phoneFiles") {
+    val engine = gradle.includedBuild("hashiri")
+    val made = engine.projectDir.resolve("jar/build/generated")
+    dependsOn(engine.task(":hashiri-jar:slimJavaParts"), engine.task(":hashiri-jar:makeStarter"))
+    from(made.resolve("javaParts/hashiri"), made.resolve("javaStarter/hashiri"))
+    into(layout.buildDirectory.dir("phone-files"))
 }
 
 // A key of the build, such as the id an outside service gives the app. It comes from the environment, which is how a build on GitHub gets it, or else from the .env file at the top of the project, which is never kept in git. Empty when neither has it, and the part of the app that needs it says so.

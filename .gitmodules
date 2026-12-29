@@ -1,3 +1,6 @@
 [submodule "sync"]
 	path = sync
 	url = https://github.com/Sumizuri/sync.git
+[submodule "engine"]
+	path = engine
+	url = https://github.com/Sumizuri/Hashiri.git

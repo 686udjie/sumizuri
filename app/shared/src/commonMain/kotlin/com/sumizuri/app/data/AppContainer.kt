@@ -55,6 +55,7 @@ import com.sumizuri.app.data.settings.SettingsRepository
 import com.sumizuri.app.data.settings.ShowRulesRepository
 import com.sumizuri.app.data.settings.ThemeRepository
 import com.sumizuri.app.data.sources.DatabaseHostStore
+import com.sumizuri.app.data.sources.JarSwitch
 import com.sumizuri.app.data.sources.RepoRepository
 import com.sumizuri.app.data.sources.SourceRepository
 import com.sumizuri.app.data.sources.SourceUpdates
@@ -79,6 +80,8 @@ import com.sumizuri.app.source.browser.ChallengeSolver
 import com.sumizuri.app.source.browser.page.RenderPageFactory
 import com.sumizuri.app.source.engine.fillSettingHeaders
 import com.sumizuri.app.source.host.store.FilledHeaders
+import com.sumizuri.app.source.jar.JarFiles
+import com.sumizuri.app.source.jar.jarFolder
 import com.sumizuri.app.ui.kit.image.PageCache
 import com.sumizuri.app.ui.kit.image.PageSnapshots
 import com.sumizuri.app.ui.kit.image.SourceReferers
@@ -86,20 +89,25 @@ import com.sumizuri.app.ui.kit.image.snapshotFolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import kotlin.time.Duration.Companion.milliseconds
 
 // How often the page cache is looked through for pages to let go.
 private const val SweepEveryMillis = 60_000L
+
+// How long a profile that is left waits for its work to stop.
+private const val StopWithinMs = 5_000L
 
 // Holds the database, the repositories and the source engine, built once by the entry point of each platform.
 class AppContainer(
@@ -140,9 +148,13 @@ class AppContainer(
     // The searches typed lately, kept on this device for each place that searches.
     val searchHistory = SearchHistory(settings, reading)
     val catalogs = CatalogRepository(database)
-    val sources = SourceRepository(database, session)
+
+    // Whether extensions made for Mihon may run.
+    val jarSwitch = JarSwitch(database, settings)
+    val sources = SourceRepository(database, session, jarSwitch.on)
     val hostStore = DatabaseHostStore(database)
-    val manager = SourceManager(pages, hostStore, hostStore, opener)
+    private val jars = JarFiles(jarFolder(databasePath))
+    val manager = SourceManager(pages, hostStore, hostStore, opener, jars, sources::find, jarSwitch::isOn)
 
     // A bot check a person passes in a window they can see.
     val solver: ChallengeSolver get() = manager.solver
@@ -190,7 +202,7 @@ class AppContainer(
         // A token that ends soon is renewed by its tracker before it is used.
         .also { trackers -> trackerAccounts.renewer = trackers::renew }
     val sync = TitleSync(library, sources, manager, settings, carry, autoDownloads)
-    val updates = SourceUpdates(sources, repos, manager.repos, settings)
+    val updates = SourceUpdates(sources, repos, manager.repos, settings, jarSwitch)
     val focus = CoverFocusRepository(database)
     val migration = TitleMigration(database, library, reading, focus, carry, savedMoves)
     val migrationPrefs = MigrationPrefsRepository(settings)
@@ -264,8 +276,10 @@ class AppContainer(
                 SourceReferers.headersBySource =
                     list.associate { it.id to it.imageHeaders() }.filterValues { it.isNotEmpty() }
                 list.forEach { fillSettingHeaders(it, hostStore) }
+                jars.clean(list)
             }
         }
+        shared.launch { jarSwitch.watch(manager::closeJars) }
         // Covers ask again with the headers a source fills from its settings once they change.
         shared.launch { FilledHeaders.bySource.collect { SourceReferers.filledBySource = it } }
         work.launch { repos.addOfficialOnce(settings) }
@@ -292,9 +306,11 @@ class AppContainer(
     // Lets go of the database and the sources, for when the profile this container was made for is left.
     suspend fun close() {
         AppLog.removeSink(logSink)
-        sweeper.cancel()
-        shared.cancel()
-        work.cancel()
+        migrations.close()
+        val running = listOf(sweeper, shared, work).mapNotNull { it.coroutineContext[Job] }
+        running.forEach { it.cancel() }
+        // What still writes gets a moment to stop before its database is closed.
+        withTimeoutOrNull(StopWithinMs.milliseconds) { running.joinAll() }
         matcher.close()
         manager.shutdown()
         database.close()
