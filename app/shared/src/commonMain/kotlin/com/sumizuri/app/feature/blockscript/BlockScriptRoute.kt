@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlin.time.Duration.Companion.milliseconds
@@ -124,8 +123,8 @@ class BlockScriptViewModel(
         if (script == saved || block == null) return
         saved = script
         // The save finishes even when the screen closes right after.
-        viewModelScope.launch {
-            withContext(NonCancellable) { saving.withLock { blocks.updateBlock(blockId) { it.copy(script = script) } } }
+        viewModelScope.launch(NonCancellable) {
+            saving.withLock { blocks.updateBlock(blockId) { it.copy(script = script) } }
         }
     }
 }

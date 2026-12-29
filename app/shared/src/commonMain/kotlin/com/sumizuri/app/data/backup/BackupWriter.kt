@@ -45,7 +45,12 @@ private val LocalSettings =
         "sourceFolderPass",
         "backup.autoLast",
         SettingKey.MihonPaused,
+        SettingKey.LockWrong,
+        SettingKey.LockWaitUntil,
     )
+
+// Whether a setting belongs to the device it is on, so it is neither put into a backup nor taken from one.
+internal fun staysOnDevice(name: String): Boolean = name in LocalSettings || name.startsWith("sync.")
 
 // Writes a Sumizuri backup of the open profile as JSON, title by title, so a big library is never held in memory whole.
 class BackupWriter(private val db: AppDatabase) {
@@ -138,7 +143,7 @@ class BackupWriter(private val db: AppDatabase) {
                         db
                             .settings()
                             .everything()
-                            .filter { it.name !in LocalSettings && !it.name.startsWith("sync.") }
+                            .filter { !staysOnDevice(it.name) }
                             .forEach { put(it.name, it.value) }
                     },
                 )
@@ -241,6 +246,9 @@ class BackupWriter(private val db: AppDatabase) {
         )
         put("rating", title.rating)
         put("webUrl", title.webUrl)
+        title.volumesId?.let { put("volumesId", it) }
+        title.ageRating?.let { put("ageRating", it) }
+        if (title.altNames.isNotEmpty()) put("altNames", title.altNames)
         if (links.isNotEmpty()) {
             put(
                 "trackers",
@@ -267,11 +275,17 @@ class BackupWriter(private val db: AppDatabase) {
                         }
                         put("consumed", mark?.read == true)
                         mark?.readAt?.let { put("consumedAt", Instant.fromEpochMilliseconds(it).toString()) }
-                        mark?.position?.takeIf { mark.read.not() }?.let { put("progressPosition", it) }
+                        // A chapter that counts as read before its end keeps its place, and has the exact spot with it.
+                        mark?.position?.takeIf { !mark.read || mark.part != null }?.let { put("progressPosition", it) }
+                        mark?.part?.let { put("progressPart", it) }
                         put("bookmarked", chapter.bookmarked)
                         chapter.season?.let { put("season", it) }
                         chapter.seasonName?.let { put("seasonName", it) }
                         chapter.seasonCoverUrl?.let { put("seasonCoverUrl", it) }
+                        chapter.scanlator?.let { put("scanlator", it) }
+                        chapter.language?.let { put("language", it) }
+                        chapter.volume?.let { put("volume", it) }
+                        chapter.thumbnailUrl?.let { put("thumbnailUrl", it) }
                     }
                 },
             ),

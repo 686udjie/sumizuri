@@ -235,7 +235,7 @@ class LibraryViewModel(
 
     fun onKind(value: Kind?) {
         if (only != null) return
-        look.update { it.copy(kind = value, everywhere = false) }
+        look.update { it.copy(kind = value, everywhere = false, selected = emptySet()) }
         viewModelScope.launch {
             session.setLibraryKind(value?.code)
             // A shelf of another kind that was open falls back to one this kind has.
@@ -246,7 +246,7 @@ class LibraryViewModel(
 
     fun onToggleUnreachable() {
         val next = !state.value.onlyUnreachable
-        look.update { it.copy(onlyUnreachable = next) }
+        look.update { it.copy(onlyUnreachable = next, selected = emptySet()) }
     }
 
     // Changes any of the choices about the look and the order, which are saved. A tab of one kind keeps the shelf it opens to itself, so each kind stays on its own shelf.
@@ -254,7 +254,8 @@ class LibraryViewModel(
         val before = state.value.prefs
         val after = change(before)
         if (after.category != before.category || after.filters != before.filters) {
-            look.update { it.copy(everywhere = false) }
+            // Titles picked before may be out of sight now, and nothing may happen to a title nobody sees.
+            look.update { it.copy(everywhere = false, selected = emptySet()) }
         }
         if (only == null) {
             viewModelScope.launch { prefsRepository.update(change) }
@@ -289,6 +290,9 @@ class LibraryViewModel(
 
     fun onClearSelection() = look.update { it.copy(selected = emptySet()) }
 
+    // Gives the picked titles and lets them go at once, so ones picked while the work runs stay picked.
+    private fun takeSelection(): Set<Long> = look.value.selected.also { onClearSelection() }
+
     // Picks every title shown, or none when all of them are picked already.
     fun onSelectAll() {
         val ids = state.value.titles
@@ -305,25 +309,18 @@ class LibraryViewModel(
     }
 
     fun onMarkRead(read: Boolean) {
-        val ids = look.value.selected
-        viewModelScope.launch {
-            library.marks.setReadIn(ids.map { it to library.chapterIds(it) }, read)
-            onClearSelection()
-        }
+        val ids = takeSelection()
+        viewModelScope.launch { library.marks.setReadIn(ids.map { it to library.chapterIds(it) }, read) }
     }
 
     fun onFavorite(favorite: Boolean) {
-        val ids = look.value.selected
-        viewModelScope.launch {
-            library.setFavorite(ids, favorite)
-            onClearSelection()
-        }
+        val ids = takeSelection()
+        viewModelScope.launch { library.setFavorite(ids, favorite) }
     }
 
     // Saves the unread chapters of the picked titles, also when the page is left before all of them are in the queue.
     suspend fun onDownloadUnread(): List<Long> {
-        val ids = look.value.selected
-        onClearSelection()
+        val ids = takeSelection()
         return viewModelScope.async { auto.saveUnread(library.library.first().filter { it.id in ids }) }.await()
     }
 
@@ -332,20 +329,14 @@ class LibraryViewModel(
     }
 
     fun onRemove() {
-        val ids = look.value.selected
-        viewModelScope.launch {
-            library.removeFromLibrary(ids)
-            onClearSelection()
-        }
+        val ids = takeSelection()
+        viewModelScope.launch { library.removeFromLibrary(ids) }
     }
 
     // Puts the picked titles on the shelves to add and takes them off the shelves to remove.
     fun onShelves(add: Set<Long>, remove: Set<Long>) {
-        val ids = look.value.selected
-        viewModelScope.launch {
-            shelves.change(ids, add, remove)
-            onClearSelection()
-        }
+        val ids = takeSelection()
+        viewModelScope.launch { shelves.change(ids, add, remove) }
     }
 
     // Puts titles dragged onto a shelf there, also when the page is left meanwhile, and lets the picked ones go.

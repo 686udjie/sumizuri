@@ -134,6 +134,8 @@ object SettingKey {
     const val LockOn = "security.lock"
     const val LockAfter = "security.lockAfter"
     const val LockPin = "security.pin"
+    const val LockWrong = "security.pinWrong"
+    const val LockWaitUntil = "security.pinWaitUntil"
     const val SecureScreen = "security.secureScreen"
 
     // From which age titles that sources rate are left out of their lists and searches, 0 for none.
