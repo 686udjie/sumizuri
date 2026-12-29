@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okio.FileSystem
 import okio.Path
+import okio.Path.Companion.toPath
 
 private val Pictures = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "heic")
 private val CoverNames = setOf("cover.jpg", "cover.jpeg", "cover.png", "cover.webp")
@@ -139,7 +140,11 @@ class LocalSource(
     }
 
     // Where something in the folder of the source is, or null when it is gone.
-    private fun found(relative: String): Path? = folders().map { it / relative }.firstOrNull { fs.exists(it) }
+    private fun found(relative: String): Path? {
+        // An address may come from a backup or another device, and it never leads out of the folder.
+        val leavesFolder = relative.split('/', '\\').any { it == ".." } || relative.toPath().isAbsolute
+        return if (leavesFolder) null else folders().map { it / relative }.firstOrNull { fs.exists(it) }
+    }
 
     private fun isFolder(path: Path) = fs.metadataOrNull(path)?.isDirectory == true
 
@@ -264,7 +269,6 @@ class LocalSource(
     // The pages of a chapter: its pictures as addresses on the device, or its words.
     private fun pagesOf(url: String): List<SourcePage> {
         val relative = url.substringBefore('#')
-        require(relative.split('/').none { it == ".." }) { "No such chapter: $url" }
         val path = requireNotNull(found(relative)) { "The file of this chapter is gone: $relative" }
         val index = url.substringAfter('#', "").toIntOrNull()
         if (path.ext() == "epub" && novels) {

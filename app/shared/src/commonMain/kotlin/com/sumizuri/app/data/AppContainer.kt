@@ -89,20 +89,25 @@ import com.sumizuri.app.ui.kit.image.snapshotFolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import kotlin.time.Duration.Companion.milliseconds
 
 // How often the page cache is looked through for pages to let go.
 private const val SweepEveryMillis = 60_000L
+
+// How long a profile that is left waits for its work to stop.
+private const val StopWithinMs = 5_000L
 
 // Holds the database, the repositories and the source engine, built once by the entry point of each platform.
 class AppContainer(
@@ -301,9 +306,11 @@ class AppContainer(
     // Lets go of the database and the sources, for when the profile this container was made for is left.
     suspend fun close() {
         AppLog.removeSink(logSink)
-        sweeper.cancel()
-        shared.cancel()
-        work.cancel()
+        migrations.close()
+        val running = listOf(sweeper, shared, work).mapNotNull { it.coroutineContext[Job] }
+        running.forEach { it.cancel() }
+        // What still writes gets a moment to stop before its database is closed.
+        withTimeoutOrNull(StopWithinMs.milliseconds) { running.joinAll() }
         matcher.close()
         manager.shutdown()
         database.close()
