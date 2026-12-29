@@ -83,11 +83,11 @@ jobs:
           submodules: true
           fetch-depth: ${{ needs.pick.outputs.merge != '' && '0' || '1' }}
           persist-credentials: false
-      # A build of pull requests stays out of the cache, which the builds of the real app read too.
+      # A nightly only reads the cache the checks of main fill, and a build of pull requests stays out of it.
       - uses: ./.github/actions/setup
         with:
           rust: android
-          gradle-cache: ${{ needs.pick.outputs.merge == '' && 'true' || 'false' }}
+          gradle-cache: ${{ needs.pick.outputs.merge == '' && 'read' || 'false' }}
       - name: Merge the pull requests to try
         if: needs.pick.outputs.merge != ''
         env:
