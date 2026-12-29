@@ -10,6 +10,7 @@ import com.sumizuri.app.playback.hls.isHls
 import com.sumizuri.app.shared.resources.Res
 import com.sumizuri.app.shared.resources.download_err_no_quality
 import com.sumizuri.app.shared.resources.download_err_video_status
+import com.sumizuri.app.source.host.net.QueuesBySite
 import com.sumizuri.app.source.model.SourceVideo
 import com.sumizuri.app.ui.language.getString
 import io.ktor.client.HttpClient
@@ -64,7 +65,12 @@ private class Meter {
 }
 
 // The client videos are saved with. A whole file may take minutes, so only a stalled connection gives up.
-private val http = lazy { HttpClient { install(HttpTimeout) { socketTimeoutMillis = 60_000 } } }
+private val http = lazy {
+    HttpClient {
+        install(QueuesBySite)
+        install(HttpTimeout) { socketTimeoutMillis = 60_000 }
+    }
+}
 
 // The address of a file on the device as the players take it, with the slashes of Windows turned around.
 internal fun fileAddress(path: String): String = "file:///" + path.replace('\\', '/').removePrefix("/")
